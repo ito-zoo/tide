@@ -45,7 +45,7 @@ p.n{font-size:12px;color:var(--mu)}
 <p class="n" id="wxmsg"></p>
 <details><summary>時間ごとの天気・波・風の表</summary><table><thead><tr><th>時刻</th><th>天気</th><th>降水量</th><th>波の高さ</th><th>風速</th><th>風向</th></tr></thead><tbody id="wx"></tbody></table></details>
 <table><thead><tr><th>種別</th><th>時刻</th><th>潮位(cm)</th></tr></thead><tbody id="tb"></tbody></table>
-<p class="n">グラフの赤い線は上げ7分から満潮までと、下げ3分から干潮までです。水色の吹き出しは上げ7分と下げ3分の時刻です。分は干潮と満潮の間の時間を10等分したものです。</p>
+<p class="n">グラフの赤い線は上げ7分から満潮までと、下げ3分から干潮までです。水色と緑の吹き出しは、上げ7分・下げ7分・上げ3分・下げ3分の時刻です（「上7」は上げ7分）。分は干潮と満潮の間の時間を10等分したものです。</p>
 <p class="n">潮位は各地点の潮位表基準面からの高さで、気圧や風の影響は含みません。潮名は月と太陽の位置から求めたもので、資料により区分が異なることがあります。定数の出典は気象庁の潮位表掲載地点一覧表と分潮一覧表（2026年）です。航海には海上保安庁の潮汐表などの公式資料を使ってください。</p>
 <p class="n">天気・波・風は <a style="color:var(--lo)" href="https://open-meteo.com/">Open-Meteo</a> の予報です（非商用利用向け）。各マスは毎正時の値です（降水量はその時刻までの1時間分で、雪は水に換算した量です）。矢印は風が吹いていく向きです。湾内や港内の実際の波とは異なることがあります。出航や釣行の判断には気象庁の波浪予報や警報・注意報を確認してください。</p>
 </main>
@@ -368,7 +368,7 @@ function draw(){
       const min=Math.round(a.min+len*n/10);
       if(min>=0&&min<1440){
         const e={type:(up?'上げ':'下げ')+n+'分',min,h:at(min),sub:true};
-        rows.push(e); if(n===(up?7:3)) marks.push(e);
+        rows.push(e); marks.push(e);
       }
     }
     const cut=a.min+len*(up?0.7:0.3);
@@ -408,7 +408,7 @@ function draw(){
     g+=`<line x1="${px}" y1="${py}" x2="${px}" y2="${edge}" stroke="#000" stroke-width="1"/><rect x="${bx}" y="${by}" width="${w}" height="${h}" rx="3" fill="${fill}" stroke="#000" stroke-width="1"/><text x="${bx+w/2}" y="${by+13}" text-anchor="middle" fill="#111">${text}</text>`;
   };
   rows.filter(e=>!e.sub).forEach(e=>balloon(e,p2(e.min)+' '+Math.round(e.h)+'cm','#eef0ff',e.type==='満潮'?-1:1));
-  marks.forEach(e=>balloon(e,p2(e.min),'#62d8ee',e.type==='上げ7分'?-1:1));
+  marks.forEach(e=>balloon(e,(e.type[0]+e.type[2]+' '+p2(e.min)),e.type==='上げ7分'||e.type==='下げ7分'?'#62d8ee':'#9be8b0',e.type==='上げ7分'||e.type==='下げ3分'?-1:1));
   // 下の時間軸と日の出・日の入り
   g+=`<rect x="${L}" y="${BOT}" width="${W-L}" height="20" fill="#1478e0"/>`;
   for(let h=3;h<24;h+=3) g+=`<text x="${X(h*60)}" y="${BOT+15}" text-anchor="middle" fill="#fff">${h}</text>`;
