@@ -346,13 +346,26 @@ const FISH=/波浪|強風|暴風|高潮|濃霧|雷|風雪|暴風雪|津波/;
 const WS={}; // 地点ごとの結果 {state,at,...}
 let AREA=null;
 const jget=u=>fetch(u).then(r=>{if(!r.ok) throw new Error(r.status);return r.json()});
+async function geo(lat,lon){
+  const q=(x,y)=>jget('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat='+x.toFixed(5)+'&lon='+y.toFixed(5)).then(g=>g&&g.results&&g.results.muniCd?g.results:null,()=>null);
+  let r=await q(lat,lon); if(r) return r;
+  // 港や海の上は市町村が返らないので、まわりの陸地を探す
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[.7,.7],[.7,-.7],[-.7,.7],[-.7,-.7]];
+  for(const d of [0.01,0.02,0.04,0.08]){
+    const ok=(await Promise.all(dirs.map(([a,b])=>q(lat+a*d,lon+b*d)))).filter(Boolean);
+    if(ok.length){const cnt={};ok.forEach(x=>cnt[x.muniCd]=(cnt[x.muniCd]||0)+1);
+      const best=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];return ok.find(x=>x.muniCd===best)}
+  }
+  return null;
+}
 async function warnLookup(lat,lon){
   let stage='市町村の検索（国土地理院）';
   try{return await warnLookup2(lat,lon,v=>stage=v)}catch(e){return {state:'error',why:stage+'：'+(e&&e.message||e)}}
 }
 async function warnLookup2(lat,lon,st){
-  const g=await jget('https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress?lat='+lat.toFixed(5)+'&lon='+lon.toFixed(5));
-  const muni=String(g.results.muniCd).padStart(5,'0'), town=(g.results.lv01Nm||'');
+  const g=await geo(lat,lon);
+  if(!g) throw new Error('市町村が見つかりません');
+  const muni=String(g.muniCd).padStart(5,'0');
   let office=muni.slice(0,2)+'0000', c20=muni+'00', name='';
   st('地域コードの取得（気象庁 area.json）');
   try{
@@ -363,19 +376,22 @@ async function warnLookup2(lat,lon,st){
       if(c10&&AREA.offices[c10.parent]) office=c10.parent;}
   }catch(e){}
   st('警報データの取得（気象庁）');
-  let data=null, lastErr='';
-  for(const u of ['https://www.jma.go.jp/bosai/warning/data/warning/'+office+'.json','https://www.jma.go.jp/bosai/warning/data/r8/'+office+'.json']){
-    try{data=await jget(u);break}catch(e){lastErr=u.split('/bosai/')[1]+' '+(e&&e.message||e)}
-  }
-  if(!data) return {state:'error',office,name,muni,why:'警報データの取得（気象庁）：'+lastErr};
+  const base='https://www.jma.go.jp/bosai/warning/data/';
+  const paths=['r8/','warning/'];
+  const rs=await Promise.allSettled(paths.map(p=>jget(base+p+office+'.json')));
+  const oks=rs.map((x,i)=>x.status==='fulfilled'?{d:x.value,src:paths[i]}:null).filter(Boolean);
+  if(!oks.length) return {state:'error',office,name,muni,why:'警報データの取得（気象庁）：'+rs.map((x,i)=>paths[i]+' '+(x.reason&&x.reason.message||'')).join(' / ')};
+  oks.sort((a,b)=>new Date(b.d.reportDatetime)-new Date(a.d.reportDatetime));
+  const data=oks[0].d, src=oks[0].src;
+  if(Date.now()-new Date(data.reportDatetime)>72*3600*1000) return {state:'stale',office,name,muni,rep:data.reportDatetime,src};
   const act=w=>w.status&&!/解除|なし/.test(w.status);
   const items=new Map(); let found=false;
   for(const t of data.areaTypes||[]) for(const a of t.areas||[]){
     if(a.code===c20||a.code.startsWith(muni)){found=true;
       for(const w of a.warnings||[]) if(act(w)){const d=WN[w.code]||['警報・注意報（コード'+w.code+'）',1];items.set(w.code,{n:d[0],l:d[1],s:w.status})}}
   }
-  if(!found) return {state:'nomatch',office,name:name,muni,rep:data.reportDatetime};
-  return {state:items.size?'warn':'none',office,name:name,muni,rep:data.reportDatetime,items:[...items.values()]};
+  if(!found) return {state:'nomatch',office,name,muni,rep:data.reportDatetime,src};
+  return {state:items.size?'warn':'none',office,name,muni,rep:data.reportDatetime,src,items:[...items.values()]};
 }
 function warnShow(r,loading){
   const el=$('warn'); if(!el) return;
@@ -383,7 +399,8 @@ function warnShow(r,loading){
   el.className=''; 
   if(loading||!r){el.innerHTML='警報・注意報を確認しています…';return}
   const t=r.rep?new Date(r.rep):null, tt=t&&!isNaN(t)?('（気象庁 '+(t.getMonth()+1)+'/'+t.getDate()+' '+t.getHours()+':'+String(t.getMinutes()).padStart(2,'0')+' 発表分）'):'';
-  const tail='<div class="s">現在発表中のものです（日付を変えても同じです）。海上警報・津波情報はここには含みません。'+link(r.office)+'で確認できます。</div>';
+  const tail='<div class="s">現在発表中のものです（日付を変えても同じです）。海上警報・津波情報はここには含みません。'+link(r.office)+'で確認できます。（データ元 '+(r.src||'')+'）</div>';
+  if(r.state==='stale'){el.className='er';el.innerHTML='<b>警報・注意報のデータが古いため表示しません</b>（気象庁の発表 '+(t?(t.getMonth()+1)+'/'+t.getDate()+' '+t.getHours()+':'+String(t.getMinutes()).padStart(2,"0"):'')+'）<div class="s">'+link(r.office)+'で確認できます。（データ元 '+r.src+'）</div>';return}
   if(r.state==='error'){el.className='er';el.innerHTML='<b>警報・注意報を取得できませんでした</b><div class="s">'+(r.why?'失敗した所：'+r.why+'<br>':'')+link(r.office)+'で確認できます。</div>';return}
   if(r.state==='nomatch'){el.className='er';el.innerHTML='<b>'+(r.name||'この場所')+'の警報・注意報を特定できませんでした</b>'+tail;return}
   if(r.state==='none'){el.className='ok';el.innerHTML='✅ <b>'+r.name+'：警報・注意報は出ていません</b>'+tt+tail;return}
